@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>OSINT Live Map</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; background: #0b0b0b; }
+        #map { height: 100vh; width: 100%; }
+        
+        #ui-panel {
+            position: absolute; top: 20px; left: 20px; z-index: 1000;
+            background: rgba(0,0,0,0.9); color: #00ff00; padding: 15px;
+            border-radius: 2px; font-family: 'Courier New', monospace;
+            border: 1px solid #333; font-size: 12px;
+        }
+
+        .leaflet-popup-content-wrapper {
+            background: #fff !important; border-radius: 2px !important;
+            font-weight: bold; text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui-panel">
+    SYSTEM STATUS: <span id="sync">CONNECTING...</span><br>
+    ACTIVE ALERTS: <span id="count">0</span><br>
+    LAST UPDATE: <span id="time">--:--:--</span>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+    // --- НАСТРОЙКИ ---
+    const API_TOKEN = '251ceab85bfade09c11a3fc4d5867ddd6cf560f9ab2203'; // Вставь свой токен сюда
+    
+    // Используем прокси для обхода CORS, если запускаешь файл локально
+    // Если зальешь на хостинг, убери 'https://cors-anywhere.herokuapp.com/'
+    const PROXY = 'https://api.allorigins.win/raw?url=';
+    const API_URL = `https://api.alerts.in.ua/v1/alerts/active.json?token=${API_TOKEN}`;
+
+    const map = L.map('map', { zoomControl: false }).setView([48.5, 31.2], 6);
+
+    // Подложки (База + Границы DeepState)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png').addTo(map);
+    
+    // Слой DeepState
+    L.tileLayer('https://tiles.deepstatemap.live/l/current/{z}/{x}/{y}.png', { opacity: 0.45 }).addTo(map);
+    
+    // Названия городов (самый верхний слой)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png', { zIndex: 100 }).addTo(map);
+
+    let geoLayer;
+
+    async function updateAlerts() {
+        try {
+            // Запрос к API
+            const response = await fetch(PROXY + encodeURIComponent(API_URL));
+            if (!response.ok) throw new Error('API Access Denied');
+            
+            const data = await response.json();
+            
+            // Собираем UID областей с тревогой
+            const activeUids = data.alerts.map(a => String(a.location_uid));
+
+            // Загружаем GeoJSON с правильными UID
+            const geoRes = await fetch('https://raw.githubusercontent.com/VadimGalyuk/Ukraine-GeoJSON-with-Alerts-ID/main/ukraine_regions.geojson');
+            const geoData = await geoRes.json();
+
+            if (geoLayer) map.removeLayer(geoLayer);
+
+            geoLayer = L.geoJSON(geoData, {
+                style: function(feature) {
+                    // Маппинг по UID из документации (3, 4, 5... 31)
+                    const uid = String(feature.properties.uid);
+                    const isAlert = activeUids.includes(uid);
+                    
+                    return {
+                        fillColor: isAlert ? "#ff0000" : "transparent",
+                        fillOpacity: 0.5,
+                        color: isAlert ? "#ff0000" : "rgba(255,255,255,0.1)",
+                        weight: isAlert ? 2 : 1
+                    };
+                }
+            }).addTo(map);
+
+            document.getElementById('sync').innerText = 'READY';
+            document.getElementById('count').innerText = activeUids.length;
+            document.getElementById('time').innerText = new Date().toLocaleTimeString();
+
+        } catch (err) {
+            console.error(err);
+            document.getElementById('sync').innerText = 'OFFLINE/CORS ERROR';
+        }
+    }
+
+    // Интервал согласно лимитам (раз в 30 секунд, чтобы не забанили)
+    updateAlerts();
+    setInterval(updateAlerts, 30000);
+
+    // Точка Шайковка
+    const redDot = L.divIcon({
+        html: '<div style="width:10px; height:10px; background:red; border:2px solid white; border-radius:50%; box-shadow: 0 0 8px red;"></div>',
+        className: '', iconSize: [10,10], iconAnchor: [5,5]
+    });
+    L.marker([54.22, 34.36], {icon: redDot}).addTo(map)
+     .bindPopup('аэродром "Шайковка"', {autoClose: false}).openPopup();
+
+</script>
+</body>
+</html>
+
